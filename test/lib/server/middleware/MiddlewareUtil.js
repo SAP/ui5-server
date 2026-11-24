@@ -155,6 +155,31 @@ test("getDependencies: Default name", (t) => {
 	t.is(res, "Pony farm!", "Correct result");
 });
 
+test("getResolvedFrameworkInfo", (t) => {
+	const getResolvedFrameworkInfoStub = sinon.stub().returns({name: "SAPUI5", version: "1.120.0"});
+	const middlewareUtil = new MiddlewareUtil({
+		graph: {
+			getResolvedFrameworkInfo: getResolvedFrameworkInfoStub
+		},
+		project: {getName: () => "root project"}
+	});
+
+	const result = middlewareUtil.getResolvedFrameworkInfo();
+
+	t.is(getResolvedFrameworkInfoStub.callCount, 1, "ProjectGraph#getResolvedFrameworkInfo got called once");
+	t.deepEqual(result, {name: "SAPUI5", version: "1.120.0"}, "Correct framework info returned");
+});
+
+test("getResolvedFrameworkInfo: falls back to empty strings for graph without support", (t) => {
+	const middlewareUtil = new MiddlewareUtil({
+		graph: {},
+		project: {getName: () => "root project"}
+	});
+
+	t.deepEqual(middlewareUtil.getResolvedFrameworkInfo(), {name: "", version: ""},
+		"Empty framework info returned");
+});
+
 test.serial("resourceFactory", (t) => {
 	const {resourceFactory} = new MiddlewareUtil({graph: "graph", project: "project"});
 	t.is(typeof resourceFactory.createResource, "function",
