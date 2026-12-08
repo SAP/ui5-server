@@ -225,7 +225,8 @@ test.serial("test all inner API calls within middleware", async (t) => {
 				};
 			}
 			return null;
-		}
+		},
+		getResolvedFrameworkInfo: sinon.stub().returns({name: "SAPUI5", version: "1.120.0"})
 	};
 	const middleware = versionInfoMiddleware({resources, middlewareUtil});
 
@@ -272,6 +273,8 @@ test.serial("test all inner API calls within middleware", async (t) => {
 	const versionInfoGeneratorOptions = versionInfoGeneratorStub.getCall(0).args[0].options;
 	t.is(versionInfoGeneratorOptions.rootProjectName, "myname");
 	t.is(versionInfoGeneratorOptions.rootProjectVersion, "1.33.7");
+	t.deepEqual(versionInfoGeneratorOptions.framework, {name: "SAPUI5", version: "1.120.0"},
+		"framework info passed to versionInfoGenerator");
 	t.is(versionInfoGeneratorOptions.libraryInfos.length, 3);
 	t.is(versionInfoGeneratorOptions.libraryInfos[0].name, "lib.a");
 	t.is(await versionInfoGeneratorOptions.libraryInfos[0].libraryManifest.getString(), "mocked manifest.json 1");
@@ -339,7 +342,8 @@ test.serial("integration: Library with dependencies and subcomponent complex sce
 	};
 
 	const middlewareUtil = {
-		getProject: () => createProjectMetadata(["myname"], "1.33.7")
+		getProject: () => createProjectMetadata(["myname"], "1.33.7"),
+		getResolvedFrameworkInfo: sinon.stub().returns({name: "", version: ""})
 	};
 
 	const versionInfoMiddleware = await t.context.createVersionInfoMiddleware();
@@ -349,6 +353,7 @@ test.serial("integration: Library with dependencies and subcomponent complex sce
 		"name": "myname",
 		"scmRevision": "",
 		"version": "1.33.7",
+		"framework": {"name": "", "version": ""},
 		"libraries": [{
 			"name": "lib.a",
 			"scmRevision": "",
@@ -442,4 +447,60 @@ test.serial("integration: Library with dependencies and subcomponent complex sce
 	};
 
 	await middleware(undefined, res, next);
+});
+
+async function requestVersionInfoWithGraph(t, graph) {
+	const {default: MiddlewareUtil} = await import("../../../../lib/middleware/MiddlewareUtil.js");
+	const dependencies = createDepWorkspace(["lib", "x"], {virBasePath: "/"});
+	await createResources(dependencies, resourceFactory, ["lib", "x"], []);
+	const resources = {
+		dependencies: resourceFactory.createReaderCollection({name: "dependencies", readers: [dependencies]})
+	};
+	const middlewareUtil = new MiddlewareUtil({graph, project: createProjectMetadata(["myname"], "1.33.7")});
+	const versionInfoMiddleware = await t.context.createVersionInfoMiddleware();
+	const middleware = versionInfoMiddleware({resources, middlewareUtil});
+
+	let versionInfoContent;
+	const res = {
+		writeHead: function() {},
+		end: function(content) {
+			versionInfoContent = content;
+		}
+	};
+	await middleware(undefined, res, (err) => {
+		throw err;
+	});
+	return versionInfoContent;
+}
+
+const expectedSingleLibraryVersionInfo = (framework) => ({
+	"name": "myname",
+	"scmRevision": "",
+	"version": "1.33.7",
+	framework,
+	"libraries": [{
+		"name": "lib.x",
+		"scmRevision": "",
+		"version": "3.0.0-lib.x",
+	}],
+});
+
+test.serial("integration: OpenUI5 framework info is served", async (t) => {
+	const content = await requestVersionInfoWithGraph(t, {
+		getResolvedFrameworkInfo: () => ({name: "OpenUI5", version: "1.136.0"})
+	});
+	await assertCreatedVersionInfo(t,
+		expectedSingleLibraryVersionInfo({name: "OpenUI5", version: "1.136.0"}), content);
+});
+
+test.serial("integration: SAPUI5 framework info without version is served", async (t) => {
+	const content = await requestVersionInfoWithGraph(t, {
+		getResolvedFrameworkInfo: () => ({name: "SAPUI5", version: ""})
+	});
+	await assertCreatedVersionInfo(t, expectedSingleLibraryVersionInfo({name: "SAPUI5", version: ""}), content);
+});
+
+test.serial("integration: graph without getResolvedFrameworkInfo serves empty framework info", async (t) => {
+	const content = await requestVersionInfoWithGraph(t, {});
+	await assertCreatedVersionInfo(t, expectedSingleLibraryVersionInfo({name: "", version: ""}), content);
 });
